@@ -1,0 +1,29 @@
+<!doctype html>
+<html lang="ar" dir="rtl">
+<head>
+  <meta charset="UTF-8"><meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <meta name="theme-color" content="#000000"><meta name="description" content="منصة تسجيل الحضور ومتابعة النقاط">
+  <title>نقاط الحضور</title><link rel="stylesheet" href="/style.css">
+</head>
+<body>
+  <div class="ambient ambient-one"></div><div class="ambient ambient-two"></div>
+  <header class="topbar"><a class="brand" href="/"><span class="brand-mark">E</span><span>نظام <b>الحضور</b></span></a><span class="live"><i></i> النظام متصل</span></header>
+  <main class="container">
+    <section class="hero"><div class="eyebrow">COMMUNITY POINTS SYSTEM</div><h1>حضورك يصنع <span>نقاطك.</span></h1><p>سجّل حضورك وتابع ترتيبك، واستخدم أمر <b dir="ltr">/نقاطي</b> داخل ديسكورد لمعرفة رصيدك.</p></section>
+    <section class="stats" aria-label="إحصائيات"><article class="stat"><span>إجمالي الأعضاء</span><strong id="total-members">—</strong></article><article class="stat"><span>مرات الحضور</span><strong id="total-attendances">—</strong></article><article class="stat"><span>إجمالي النقاط</span><strong id="total-points">—</strong></article></section>
+    <div class="content-grid">
+      <section class="panel form-panel"><div class="panel-heading"><div><span class="eyebrow">ATTENDANCE</span><h2>تسجيل الحضور</h2></div><span class="panel-icon">＋</span></div>
+        <form id="attendance-form"><label for="displayName">الاسم الظاهر</label><input id="displayName" name="displayName" maxlength="80" placeholder="اكتب اسمك" required>
+          <label for="discordId">Discord ID</label><input id="discordId" name="discordId" inputmode="numeric" maxlength="20" placeholder="مثال: 123456789012345678" required>
+          <small>للحصول على Discord ID: فعّل وضع المطوّر في ديسكورد، ثم اضغط بزر الفأرة الأيمن على حسابك واختر نسخ معرّف المستخدم.</small>
+          <button id="submit-button" type="submit">تأكيد تسجيل الحضور <span>←</span></button><div id="form-message" class="message" role="status"></div>
+        </form>
+      </section>
+      <section class="panel leaderboard-panel"><div class="panel-heading"><div><span class="eyebrow">LEADERBOARD</span><h2>لوحة المتصدرين</h2></div><span class="top-label">TOP 100</span></div>
+        <div class="table-wrap"><table><thead><tr><th>#</th><th>العضو</th><th>الحضور</th><th>النقاط</th></tr></thead><tbody id="leaderboard"><tr><td colspan="4" class="empty">جارٍ تحميل البيانات...</td></tr></tbody></table></div>
+        <div class="bot-hint"><span class="discord-mark">D</span><div><b>اعرف نقاطك من ديسكورد</b><span>اكتب <strong dir="ltr">/نقاطي</strong> داخل السيرفر</span></div></div>
+      </section>
+    </div>
+    <footer>© 2026 نظام الحضور <span>مدعوم بقاعدة بيانات مباشرة</span></footer>
+  </main><script src="/app.js"></script>
+</body></html>
