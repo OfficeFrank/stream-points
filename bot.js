@@ -66,8 +66,55 @@ async function initDatabase() {
       ON members(points DESC, updated_at ASC);
   `);
 
+  await pool.query(`
+    ALTER TABLE members ADD COLUMN IF NOT EXISTS avatar_url TEXT;
+    ALTER TABLE members ADD COLUMN IF NOT EXISTS avatar_updated_at TIMESTAMPTZ;
+  `);
+
   databaseReady = true;
   console.log('Bot database connected.');
+}
+
+// مزامنة صور أعضاء لوحة المتصدرين من Discord وتخزينها في PostgreSQL.
+async function refreshMemberAvatars() {
+  if (!databaseReady || !botReady) return;
+  try {
+    const result = await pool.query(`
+      SELECT discord_id
+      FROM members
+      WHERE avatar_updated_at IS NULL
+         OR avatar_updated_at < NOW() - INTERVAL '7 days'
+      ORDER BY avatar_updated_at ASC NULLS FIRST
+      LIMIT 300
+    `);
+
+    let index = 0;
+    async function worker() {
+      while (index < result.rows.length) {
+        const row = result.rows[index++];
+        try {
+          const user = await bot.users.fetch(row.discord_id);
+          const avatarUrl = user.displayAvatarURL({ extension: 'png', size: 128 });
+          await pool.query(
+            'UPDATE members SET avatar_url = $2, avatar_updated_at = NOW() WHERE discord_id = $1',
+            [row.discord_id, avatarUrl]
+          );
+        } catch (error) {
+          // لا نوقف بقية الأعضاء إذا تعذر جلب حساب واحد.
+          await pool.query(
+            'UPDATE members SET avatar_updated_at = NOW() WHERE discord_id = $1',
+            [row.discord_id]
+          ).catch(() => {});
+          console.warn('Could not refresh Discord avatar for', row.discord_id, error.message);
+        }
+      }
+    }
+
+    await Promise.all(Array.from({ length: 3 }, () => worker()));
+    console.log(`Discord avatars refreshed: ${result.rows.length}`);
+  } catch (error) {
+    console.error('Avatar refresh error:', error);
+  }
 }
 
 const command = new SlashCommandBuilder()
@@ -97,6 +144,8 @@ async function registerCommands() {
 bot.once('ready', () => {
   botReady = true;
   console.log(`Bot online as ${bot.user.tag}`);
+  refreshMemberAvatars();
+  setInterval(refreshMemberAvatars, 15 * 60 * 1000);
 });
 
 bot.on('shardDisconnect', () => {
@@ -121,6 +170,12 @@ bot.on('interactionCreate', async interaction => {
         'قاعدة البيانات غير جاهزة حالياً، حاول بعد قليل.'
       );
     }
+
+    const avatarUrl = interaction.user.displayAvatarURL({ extension: 'png', size: 128 });
+    await pool.query(
+      'UPDATE members SET avatar_url = $2, avatar_updated_at = NOW() WHERE discord_id = $1',
+      [interaction.user.id, avatarUrl]
+    );
 
     const result = await pool.query(`
       SELECT display_name, points, attendance_count
