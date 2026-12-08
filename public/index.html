@@ -12,12 +12,37 @@
     <section class="hero"><div class="eyebrow">COMMUNITY POINTS SYSTEM</div><h1>حضورك يصنع <span>نقاطك.</span></h1><p>سجّل حضورك وتابع ترتيبك، واستخدم أمر <b dir="ltr">/نقاطي</b> داخل ديسكورد لمعرفة رصيدك.</p></section>
     <section class="stats" aria-label="إحصائيات"><article class="stat"><span>إجمالي الأعضاء</span><strong id="total-members">—</strong></article><article class="stat"><span>مرات الحضور</span><strong id="total-attendances">—</strong></article><article class="stat"><span>إجمالي النقاط</span><strong id="total-points">—</strong></article></section>
     <div class="content-grid">
-      <section class="panel form-panel"><div class="panel-heading"><div><span class="eyebrow">ATTENDANCE</span><h2>تسجيل الحضور</h2></div><span class="panel-icon">＋</span></div>
-        <form id="attendance-form"><label for="displayName">الاسم الظاهر</label><input id="displayName" name="displayName" maxlength="80" placeholder="اكتب اسمك" required>
-          <label for="discordId">Discord ID</label><input id="discordId" name="discordId" inputmode="numeric" maxlength="20" placeholder="مثال: 123456789012345678" required>
-          <small>للحصول على Discord ID: فعّل وضع المطوّر في ديسكورد، ثم اضغط بزر الفأرة الأيمن على حسابك واختر نسخ معرّف المستخدم.</small>
-          <button id="submit-button" type="submit">تأكيد تسجيل الحضور <span>←</span></button><div id="form-message" class="message" role="status"></div>
-        </form>
+      <section class="panel prep-panel">
+        <div class="panel-heading"><div><span class="eyebrow">STREAM ATTENDANCE</span><h2>التحضير</h2></div><span class="panel-icon">✓</span></div>
+        <div id="admin-login-wrap">
+          <p class="prep-note">لوحة التحضير مخصصة للإدارة. سجّل الدخول لإدارة قائمة الحضور والجلسات.</p>
+          <form id="admin-login-form">
+            <label for="admin-password">كلمة مرور الإدارة</label>
+            <input id="admin-password" type="password" autocomplete="current-password" placeholder="أدخل كلمة المرور" required>
+            <button id="admin-login-button" type="submit">دخول لوحة التحضير</button>
+            <div id="admin-login-message" class="message" role="status"></div>
+          </form>
+        </div>
+        <div id="prep-dashboard" hidden>
+          <div class="session-bar">
+            <div><span class="eyebrow">CURRENT SESSION</span><strong id="session-status">لا توجد جلسة نشطة</strong></div>
+            <div class="session-actions">
+              <button id="start-session-button" type="button" class="secondary-button">بدء جلسة</button>
+              <button id="end-session-button" type="button" class="danger-button" hidden>إنهاء الجلسة</button>
+            </div>
+          </div>
+          <form id="roster-form" class="roster-form">
+            <div class="roster-fields">
+              <div><label for="roster-name">اسم العضو</label><input id="roster-name" maxlength="80" placeholder="اسم العضو" required></div>
+              <div><label for="roster-id">Discord ID</label><input id="roster-id" inputmode="numeric" maxlength="20" placeholder="Discord ID" required></div>
+            </div>
+            <button id="add-person-button" type="submit">إضافة للقائمة</button>
+            <div id="roster-message" class="message" role="status"></div>
+          </form>
+          <div class="roster-heading"><h3>قائمة الأعضاء</h3><span id="roster-count">0 عضو</span></div>
+          <div id="roster-list" class="roster-list"><div class="empty">لا يوجد أعضاء في القائمة.</div></div>
+          <button id="admin-logout-button" type="button" class="logout-button">تسجيل الخروج</button>
+        </div>
       </section>
       <section class="panel leaderboard-panel"><div class="panel-heading"><div><span class="eyebrow">LEADERBOARD</span><h2>لوحة المتصدرين</h2></div><span class="top-label">TOP 100</span></div>
         <div class="table-wrap"><table><thead><tr><th>#</th><th>العضو</th><th>الحضور</th><th>النقاط</th></tr></thead><tbody id="leaderboard"><tr><td colspan="4" class="empty">جارٍ تحميل البيانات...</td></tr></tbody></table></div>
