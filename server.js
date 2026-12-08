@@ -4,6 +4,7 @@ require('dotenv').config();
 const path = require('path');
 const express = require('express');
 const rateLimit = require('express-rate-limit');
+const crypto = require('crypto');
 const { Pool } = require('pg');
 
 // ==========================================
@@ -83,6 +84,34 @@ async function initDatabase() {
 
     CREATE INDEX IF NOT EXISTS members_points_idx
       ON members(points DESC, updated_at ASC);
+
+    CREATE TABLE IF NOT EXISTS attendance_roster (
+      discord_id VARCHAR(24) PRIMARY KEY,
+      display_name VARCHAR(80) NOT NULL,
+      created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+      updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+    );
+
+    CREATE TABLE IF NOT EXISTS attendance_sessions (
+      id BIGSERIAL PRIMARY KEY,
+      title VARCHAR(100) NOT NULL DEFAULT 'جلسة بث',
+      status VARCHAR(12) NOT NULL DEFAULT 'active'
+        CHECK (status IN ('active', 'ended')),
+      started_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+      ended_at TIMESTAMPTZ
+    );
+
+    CREATE UNIQUE INDEX IF NOT EXISTS one_active_attendance_session
+      ON attendance_sessions ((status)) WHERE status = 'active';
+
+    CREATE TABLE IF NOT EXISTS session_attendance (
+      id BIGSERIAL PRIMARY KEY,
+      session_id BIGINT NOT NULL REFERENCES attendance_sessions(id),
+      discord_id VARCHAR(24) NOT NULL REFERENCES members(discord_id),
+      display_name VARCHAR(80) NOT NULL,
+      created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+      UNIQUE (session_id, discord_id)
+    );
   `);
 
   databaseReady = true;
@@ -233,6 +262,213 @@ app.post('/api/attend', attendanceLimiter, async (req, res) => {
       error: 'تعذر تسجيل الحضور حالياً.'
     });
 
+  } finally {
+    if (db) db.release();
+  }
+});
+
+
+// ==========================================
+// نظام التحضير والجلسات - لوحة إدارة محمية
+// ==========================================
+
+const ADMIN_COOKIE = 'prep_admin';
+const ADMIN_TTL_SECONDS = 12 * 60 * 60;
+const adminSecret = process.env.ADMIN_SESSION_SECRET || process.env.ADMIN_PASSWORD || '';
+
+function signAdminPayload(payload) {
+  const encoded = Buffer.from(JSON.stringify(payload)).toString('base64url');
+  const signature = crypto.createHmac('sha256', adminSecret).update(encoded).digest('base64url');
+  return encoded + '.' + signature;
+}
+
+function isAdminRequest(req) {
+  if (!adminSecret || !process.env.ADMIN_PASSWORD) return false;
+  const cookies = String(req.headers.cookie || '');
+  const entry = cookies.split(';').map(v => v.trim()).find(v => v.startsWith(ADMIN_COOKIE + '='));
+  if (!entry) return false;
+  const token = decodeURIComponent(entry.slice(ADMIN_COOKIE.length + 1));
+  const parts = token.split('.');
+  if (parts.length !== 2) return false;
+  const expected = crypto.createHmac('sha256', adminSecret).update(parts[0]).digest();
+  let supplied;
+  try { supplied = Buffer.from(parts[1], 'base64url'); } catch { return false; }
+  if (supplied.length !== expected.length || !crypto.timingSafeEqual(supplied, expected)) return false;
+  try {
+    const payload = JSON.parse(Buffer.from(parts[0], 'base64url').toString('utf8'));
+    return payload.exp > Math.floor(Date.now() / 1000);
+  } catch { return false; }
+}
+
+function requireAdmin(req, res, next) {
+  if (!isAdminRequest(req)) return res.status(401).json({ error: 'سجّل دخول الإدارة أولاً.' });
+  next();
+}
+
+app.post('/api/admin/login', attendanceLimiter, (req, res) => {
+  const supplied = String(req.body?.password || '');
+  const actual = String(process.env.ADMIN_PASSWORD || '');
+  if (!actual || !adminSecret) {
+    return res.status(503).json({ error: 'إعداد كلمة مرور الإدارة غير مكتمل في الاستضافة.' });
+  }
+  const a = Buffer.from(supplied);
+  const b = Buffer.from(actual);
+  const valid = a.length === b.length && crypto.timingSafeEqual(a, b);
+  if (!valid) return res.status(401).json({ error: 'كلمة المرور غير صحيحة.' });
+  const token = signAdminPayload({ exp: Math.floor(Date.now() / 1000) + ADMIN_TTL_SECONDS });
+  res.setHeader('Set-Cookie', `${ADMIN_COOKIE}=${encodeURIComponent(token)}; HttpOnly; SameSite=Strict; Path=/; Max-Age=${ADMIN_TTL_SECONDS}${process.env.NODE_ENV === 'production' ? '; Secure' : ''}`);
+  res.json({ ok: true });
+});
+
+app.post('/api/admin/logout', (req, res) => {
+  res.setHeader('Set-Cookie', `${ADMIN_COOKIE}=; HttpOnly; SameSite=Strict; Path=/; Max-Age=0${process.env.NODE_ENV === 'production' ? '; Secure' : ''}`);
+  res.json({ ok: true });
+});
+
+app.get('/api/admin/status', (req, res) => res.json({ authenticated: isAdminRequest(req) }));
+
+app.get('/api/prep/state', requireAdmin, async (_req, res) => {
+  try {
+    const active = await pool.query("SELECT id, title, started_at FROM attendance_sessions WHERE status = 'active' LIMIT 1");
+    const people = await pool.query(`
+      SELECT r.discord_id, r.display_name,
+        (sa.discord_id IS NOT NULL) AS attended,
+        sa.created_at AS attended_at
+      FROM attendance_roster r
+      LEFT JOIN session_attendance sa
+        ON sa.discord_id = r.discord_id
+       AND sa.session_id = $1
+      ORDER BY r.display_name ASC
+    `, [active.rows[0]?.id || null]);
+    res.json({ session: active.rows[0] || null, people: people.rows });
+  } catch (error) {
+    console.error('Prep state error:', error);
+    res.status(500).json({ error: 'تعذر تحميل قائمة التحضير.' });
+  }
+});
+
+app.post('/api/prep/session/start', requireAdmin, async (req, res) => {
+  const title = cleanName(req.body?.title || 'جلسة بث').slice(0, 100) || 'جلسة بث';
+  try {
+    const existing = await pool.query("SELECT id FROM attendance_sessions WHERE status = 'active' LIMIT 1");
+    if (existing.rowCount) return res.status(409).json({ error: 'هناك جلسة بث نشطة بالفعل.' });
+    const result = await pool.query(
+      "INSERT INTO attendance_sessions (title, status) VALUES ($1, 'active') RETURNING id, title, started_at",
+      [title]
+    );
+    res.status(201).json({ session: result.rows[0] });
+  } catch (error) {
+    if (error.code === '23505') return res.status(409).json({ error: 'هناك جلسة بث نشطة بالفعل.' });
+    console.error('Start session error:', error);
+    res.status(500).json({ error: 'تعذر بدء الجلسة.' });
+  }
+});
+
+app.post('/api/prep/session/end', requireAdmin, async (_req, res) => {
+  try {
+    const result = await pool.query(
+      "UPDATE attendance_sessions SET status = 'ended', ended_at = NOW() WHERE status = 'active' RETURNING id"
+    );
+    if (!result.rowCount) return res.status(400).json({ error: 'لا توجد جلسة نشطة لإنهائها.' });
+    res.json({ ok: true });
+  } catch (error) {
+    console.error('End session error:', error);
+    res.status(500).json({ error: 'تعذر إنهاء الجلسة.' });
+  }
+});
+
+app.post('/api/prep/people', requireAdmin, async (req, res) => {
+  const displayName = cleanName(req.body?.displayName);
+  const discordId = String(req.body?.discordId || '').trim();
+  if (displayName.length < 2) return res.status(400).json({ error: 'اكتب اسماً صحيحاً.' });
+  if (!validDiscordId(discordId)) return res.status(400).json({ error: 'Discord ID غير صحيح.' });
+  try {
+    await pool.query(`
+      INSERT INTO attendance_roster (discord_id, display_name)
+      VALUES ($1, $2)
+      ON CONFLICT (discord_id) DO UPDATE
+      SET display_name = EXCLUDED.display_name, updated_at = NOW()
+    `, [discordId, displayName]);
+    res.status(201).json({ ok: true });
+  } catch (error) {
+    console.error('Add roster member error:', error);
+    res.status(500).json({ error: 'تعذر إضافة العضو.' });
+  }
+});
+
+app.delete('/api/prep/people/:discordId', requireAdmin, async (req, res) => {
+  const discordId = String(req.params.discordId || '');
+  try {
+    await pool.query('DELETE FROM attendance_roster WHERE discord_id = $1', [discordId]);
+    res.json({ ok: true });
+  } catch (error) {
+    console.error('Remove roster member error:', error);
+    res.status(500).json({ error: 'تعذر حذف العضو من القائمة.' });
+  }
+});
+
+app.post('/api/prep/attend/:discordId', requireAdmin, async (req, res) => {
+  const discordId = String(req.params.discordId || '');
+  let db;
+  try {
+    db = await pool.connect();
+    await db.query('BEGIN');
+    const sessionResult = await db.query(
+      "SELECT id FROM attendance_sessions WHERE status = 'active' FOR UPDATE"
+    );
+    if (!sessionResult.rowCount) {
+      await db.query('ROLLBACK');
+      return res.status(400).json({ error: 'ابدأ جلسة بث أولاً.' });
+    }
+    const rosterResult = await db.query(
+      'SELECT discord_id, display_name FROM attendance_roster WHERE discord_id = $1',
+      [discordId]
+    );
+    if (!rosterResult.rowCount) {
+      await db.query('ROLLBACK');
+      return res.status(404).json({ error: 'العضو غير موجود في قائمة التحضير.' });
+    }
+    const person = rosterResult.rows[0];
+    const sessionId = sessionResult.rows[0].id;
+    await db.query(`
+      INSERT INTO members (discord_id, display_name, points, attendance_count)
+      VALUES ($1, $2, 0, 0)
+      ON CONFLICT (discord_id) DO UPDATE
+      SET display_name = EXCLUDED.display_name, updated_at = NOW()
+    `, [person.discord_id, person.display_name]);
+
+    const marked = await db.query(`
+      INSERT INTO session_attendance (session_id, discord_id, display_name)
+      VALUES ($1, $2, $3)
+      ON CONFLICT (session_id, discord_id) DO NOTHING
+      RETURNING id
+    `, [sessionId, person.discord_id, person.display_name]);
+
+    if (!marked.rowCount) {
+      await db.query('ROLLBACK');
+      return res.status(409).json({ error: 'تم تحضير هذا العضو مسبقاً في الجلسة الحالية.' });
+    }
+
+    const updated = await db.query(`
+      UPDATE members
+      SET points = points + 1,
+          attendance_count = attendance_count + 1,
+          updated_at = NOW()
+      WHERE discord_id = $1
+      RETURNING discord_id, display_name, points, attendance_count
+    `, [person.discord_id]);
+
+    await db.query(`
+      INSERT INTO attendance_events (discord_id, display_name, points_added)
+      VALUES ($1, $2, 1)
+    `, [person.discord_id, person.display_name]);
+
+    await db.query('COMMIT');
+    res.json({ ok: true, member: updated.rows[0] });
+  } catch (error) {
+    if (db) await db.query('ROLLBACK').catch(() => {});
+    console.error('Mark attendance error:', error);
+    res.status(500).json({ error: 'تعذر تسجيل التحضير.' });
   } finally {
     if (db) db.release();
   }
