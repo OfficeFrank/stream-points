@@ -114,6 +114,12 @@ async function initDatabase() {
     );
   `);
 
+  // حفظ رابط صورة Discord لكل عضو (متوافق مع قواعد البيانات الحالية).
+  await pool.query(`
+    ALTER TABLE members ADD COLUMN IF NOT EXISTS avatar_url TEXT;
+    ALTER TABLE members ADD COLUMN IF NOT EXISTS avatar_updated_at TIMESTAMPTZ;
+  `);
+
   // نقل جميع الأعضاء الموجودين مسبقاً إلى قائمة التحضير تلقائياً.
   // لا يحذف أو يغيّر النقاط أو سجلات الحضور، ويتجاهل الأسماء الموجودة مسبقاً.
   await pool.query(`
@@ -399,6 +405,7 @@ app.get('/api/leaderboard', async (_req, res) => {
       SELECT
         discord_id,
         display_name,
+        avatar_url,
         points,
         attendance_count
       FROM members
