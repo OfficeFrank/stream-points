@@ -114,6 +114,15 @@ async function initDatabase() {
     );
   `);
 
+  // نقل جميع الأعضاء الموجودين مسبقاً إلى قائمة التحضير تلقائياً.
+  // لا يحذف أو يغيّر النقاط أو سجلات الحضور، ويتجاهل الأسماء الموجودة مسبقاً.
+  await pool.query(`
+    INSERT INTO attendance_roster (discord_id, display_name)
+    SELECT discord_id, display_name
+    FROM members
+    ON CONFLICT (discord_id) DO NOTHING
+  `);
+
   databaseReady = true;
 
   console.log('PostgreSQL schema is ready.');
