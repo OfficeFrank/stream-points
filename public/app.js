@@ -36,7 +36,7 @@ async function loadLeaderboard() {
       return;
     }
     leaderboard.innerHTML = data.members.map((member, index) => `
-      <tr><td>${index + 1}</td><td><span class="member-name">${escapeHtml(member.display_name)}</span><span class="discord-id">${escapeHtml(member.discord_id)}</span></td>
+      <tr><td>${index + 1}</td><td><div class="member-cell"><img class="member-avatar" src="${member.avatar_url ? escapeHtml(member.avatar_url) : `https://cdn.discordapp.com/embed/avatars/${Number((BigInt(member.discord_id) >> 22n) % 6n)}.png`}" alt="" loading="lazy" onerror="this.onerror=null;this.src='https://cdn.discordapp.com/embed/avatars/0.png'"><div class="member-details"><span class="member-name">${escapeHtml(member.display_name)}</span><span class="discord-id">${escapeHtml(member.discord_id)}</span></div></div></td>
       <td>${Number(member.attendance_count).toLocaleString('ar-SA')}</td><td>${Number(member.points).toLocaleString('ar-SA')}</td></tr>
     `).join('');
   } catch {
