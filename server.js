@@ -5,24 +5,15 @@ const path = require('path');
 const express = require('express');
 const rateLimit = require('express-rate-limit');
 const { Pool } = require('pg');
-const {
-  Client,
-  GatewayIntentBits,
-  REST,
-  Routes,
-  SlashCommandBuilder
-} = require('discord.js');
 
 // ==========================================
 // 1. إعداد الموقع
 // ==========================================
 
 const app = express();
-
 const port = Number(process.env.PORT || 3000);
 
 app.use(express.json({ limit: '20kb' }));
-
 app.use(express.static(path.join(__dirname, 'public')));
 
 const attendanceLimiter = rateLimit({
@@ -39,16 +30,9 @@ const attendanceLimiter = rateLimit({
 // 2. التحقق من الإعدادات
 // ==========================================
 
-const required = [
-  'DATABASE_URL',
-  'DISCORD_BOT_TOKEN',
-  'DISCORD_CLIENT_ID'
-];
-
-const missing = required.filter(key => !process.env[key]);
-
-if (missing.length) {
-  console.error('Missing environment variables:', missing.join(', '));
+if (!process.env.DATABASE_URL) {
+  console.error('Missing environment variable: DATABASE_URL');
+  process.exit(1);
 }
 
 // ==========================================
@@ -65,13 +49,14 @@ const pool = new Pool({
 });
 
 let databaseReady = false;
-let botReady = false;
 
 pool.on('error', error => {
   console.error('PostgreSQL pool error:', error);
 });
 
-// إنشاء الجداول
+// ==========================================
+// 4. إنشاء الجداول
+// ==========================================
 
 async function initDatabase() {
   await pool.query(`
@@ -106,7 +91,7 @@ async function initDatabase() {
 }
 
 // ==========================================
-// 4. أدوات مساعدة
+// 5. أدوات مساعدة
 // ==========================================
 
 function cleanName(value) {
@@ -121,7 +106,7 @@ function validDiscordId(value) {
 }
 
 // ==========================================
-// 5. فحص حالة الموقع
+// 6. فحص حالة الموقع
 // ==========================================
 
 app.get('/api/health', async (_req, res) => {
@@ -131,8 +116,7 @@ app.get('/api/health', async (_req, res) => {
     res.json({
       ok: true,
       website: 'online',
-      database: 'connected',
-      bot: botReady ? 'online' : 'connecting'
+      database: 'connected'
     });
 
   } catch (error) {
@@ -141,14 +125,13 @@ app.get('/api/health', async (_req, res) => {
     res.status(503).json({
       ok: false,
       website: 'online',
-      database: 'unavailable',
-      bot: botReady ? 'online' : 'connecting'
+      database: 'unavailable'
     });
   }
 });
 
 // ==========================================
-// 6. تسجيل الحضور
+// 7. تسجيل الحضور وإضافة نقطة
 // ==========================================
 
 app.post('/api/attend', attendanceLimiter, async (req, res) => {
@@ -159,10 +142,7 @@ app.post('/api/attend', attendanceLimiter, async (req, res) => {
   }
 
   const displayName = cleanName(req.body?.displayName);
-
-  const discordId = String(
-    req.body?.discordId || ''
-  ).trim();
+  const discordId = String(req.body?.discordId || '').trim();
 
   if (displayName.length < 2) {
     return res.status(400).json({
@@ -176,9 +156,11 @@ app.post('/api/attend', attendanceLimiter, async (req, res) => {
     });
   }
 
-  const db = await pool.connect();
+  let db;
 
   try {
+    db = await pool.connect();
+
     await db.query('BEGIN');
 
     const result = await db.query(`
@@ -217,7 +199,7 @@ app.post('/api/attend', attendanceLimiter, async (req, res) => {
 
     const member = result.rows[0];
 
-    // إشعار Discord اختياري
+    // إشعار Discord اختياري عبر Webhook
 
     if (process.env.DISCORD_WEBHOOK_URL) {
       fetch(process.env.DISCORD_WEBHOOK_URL, {
@@ -241,7 +223,9 @@ app.post('/api/attend', attendanceLimiter, async (req, res) => {
     });
 
   } catch (error) {
-    await db.query('ROLLBACK').catch(() => {});
+    if (db) {
+      await db.query('ROLLBACK').catch(() => {});
+    }
 
     console.error('Attendance error:', error);
 
@@ -250,12 +234,12 @@ app.post('/api/attend', attendanceLimiter, async (req, res) => {
     });
 
   } finally {
-    db.release();
+    if (db) db.release();
   }
 });
 
 // ==========================================
-// 7. لوحة المتصدرين
+// 8. لوحة المتصدرين
 // ==========================================
 
 app.get('/api/leaderboard', async (_req, res) => {
@@ -303,116 +287,11 @@ app.get('/api/leaderboard', async (_req, res) => {
 });
 
 // ==========================================
-// 8. إعداد بوت Discord
-// ==========================================
-
-const bot = new Client({
-  intents: [GatewayIntentBits.Guilds]
-});
-
-const command = new SlashCommandBuilder()
-  .setName('نقاطي')
-  .setDescription('يعرض نقاطك وعدد مرات تسجيل حضورك');
-
-async function registerCommands() {
-  const rest = new REST({
-    version: '10'
-  }).setToken(process.env.DISCORD_BOT_TOKEN);
-
-  const route = process.env.DISCORD_GUILD_ID
-    ? Routes.applicationGuildCommands(
-        process.env.DISCORD_CLIENT_ID,
-        process.env.DISCORD_GUILD_ID
-      )
-    : Routes.applicationCommands(
-        process.env.DISCORD_CLIENT_ID
-      );
-
-  await rest.put(route, {
-    body: [command.toJSON()]
-  });
-
-  console.log('Slash command /نقاطي registered.');
-}
-
-// ==========================================
-// 9. تشغيل أمر /نقاطي
-// ==========================================
-
-bot.once('ready', () => {
-  botReady = true;
-
-  console.log(
-    `Discord bot online as ${bot.user.tag}`
-  );
-});
-
-bot.on('shardDisconnect', () => {
-  botReady = false;
-});
-
-bot.on('shardResume', () => {
-  botReady = true;
-});
-
-bot.on('interactionCreate', async interaction => {
-  if (
-    !interaction.isChatInputCommand() ||
-    interaction.commandName !== 'نقاطي'
-  ) {
-    return;
-  }
-
-  await interaction.deferReply({
-    ephemeral: true
-  });
-
-  try {
-    if (!databaseReady) {
-      return interaction.editReply(
-        'قاعدة البيانات غير جاهزة حالياً، حاول بعد قليل.'
-      );
-    }
-
-    const result = await pool.query(
-      `SELECT
-        display_name,
-        points,
-        attendance_count
-       FROM members
-       WHERE discord_id = $1`,
-      [interaction.user.id]
-    );
-
-    if (!result.rowCount) {
-      return interaction.editReply(
-        'ما عندك نقاط مسجلة حتى الآن. تأكد من تسجيل Discord ID الصحيح.'
-      );
-    }
-
-    const member = result.rows[0];
-
-    return interaction.editReply(
-      `**رصيد نقاطك**\n\n` +
-      `الاسم: **${member.display_name}**\n` +
-      `النقاط: **${member.points}** ⭐\n` +
-      `مرات الحضور: **${member.attendance_count}**`
-    );
-
-  } catch (error) {
-    console.error('Slash command error:', error);
-
-    return interaction.editReply(
-      'تعذر جلب نقاطك حالياً، حاول بعد قليل.'
-    );
-  }
-});
-
-// ==========================================
-// 10. تشغيل الموقع أولاً
+// 9. تشغيل الموقع
 // ==========================================
 
 let server;
+let shuttingDown = false;
 
 function startWebsite() {
   return new Promise((resolve, reject) => {
@@ -421,56 +300,26 @@ function startWebsite() {
       resolve();
     });
 
-    server.on('error', reject);
+    server.once('error', reject);
   });
 }
 
 // ==========================================
-// 11. تشغيل الخدمات الخلفية
+// 10. تشغيل قاعدة البيانات
 // ==========================================
 
-async function startServices() {
-  // تشغيل قاعدة البيانات
-
+async function startDatabase() {
   try {
     await initDatabase();
   } catch (error) {
     databaseReady = false;
-
-    console.error(
-      'Database initialization failed:',
-      error
-    );
-  }
-
-  // تسجيل أمر Discord
-
-  try {
-    await registerCommands();
-  } catch (error) {
-    console.error(
-      'Discord command registration failed:',
-      error
-    );
-  }
-
-  // تسجيل دخول البوت بشكل مستقل
-
-  try {
-    await bot.login(process.env.DISCORD_BOT_TOKEN);
-  } catch (error) {
-    console.error(
-      'Discord bot login failed:',
-      error
-    );
+    console.error('Database initialization failed:', error);
   }
 }
 
 // ==========================================
-// 12. إغلاق الخدمات بأمان
+// 11. إغلاق آمن
 // ==========================================
-
-let shuttingDown = false;
 
 async function shutdown(signal) {
   if (shuttingDown) return;
@@ -479,17 +328,9 @@ async function shutdown(signal) {
 
   console.log(`${signal} received, shutting down...`);
 
-  const closeServer = new Promise(resolve => {
-    if (!server || !server.listening) {
-      return resolve();
-    }
-
-    server.close(resolve);
-  });
-
-  bot.destroy();
-
-  await closeServer.catch(() => {});
+  if (server) {
+    await new Promise(resolve => server.close(resolve));
+  }
 
   await pool.end().catch(error => {
     console.error('Database shutdown error:', error);
@@ -502,16 +343,15 @@ process.on('SIGTERM', () => shutdown('SIGTERM'));
 process.on('SIGINT', () => shutdown('SIGINT'));
 
 // ==========================================
-// 13. بدء التطبيق
+// 12. بدء التطبيق
 // ==========================================
 
 async function start() {
   await startWebsite();
 
-  // لا ننتظر البوت أو قاعدة البيانات لفتح الموقع
-
-  startServices().catch(error => {
-    console.error('Background services error:', error);
+  // تشغيل قاعدة البيانات بعد فتح منفذ الموقع
+  startDatabase().catch(error => {
+    console.error('Database background error:', error);
   });
 }
 
