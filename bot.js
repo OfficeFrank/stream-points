@@ -83,7 +83,7 @@ async function refreshMemberAvatars() {
       SELECT discord_id
       FROM members
       WHERE avatar_updated_at IS NULL
-         OR avatar_updated_at < NOW() - INTERVAL '7 days'
+         OR avatar_updated_at < NOW() - INTERVAL '15 minutes'
       ORDER BY avatar_updated_at ASC NULLS FIRST
       LIMIT 300
     `);
@@ -93,7 +93,7 @@ async function refreshMemberAvatars() {
       while (index < result.rows.length) {
         const row = result.rows[index++];
         try {
-          const user = await bot.users.fetch(row.discord_id);
+          const user = await bot.users.fetch(row.discord_id, { force: true });
           const avatarUrl = user.displayAvatarURL({ extension: 'png', size: 128 });
           await pool.query(
             'UPDATE members SET avatar_url = $2, avatar_updated_at = NOW() WHERE discord_id = $1',
