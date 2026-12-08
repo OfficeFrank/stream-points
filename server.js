@@ -163,112 +163,12 @@ app.get('/api/health', async (_req, res) => {
 // 7. تسجيل الحضور وإضافة نقطة
 // ==========================================
 
-app.post('/api/attend', attendanceLimiter, async (req, res) => {
-  if (!databaseReady) {
-    return res.status(503).json({
-      error: 'قاعدة البيانات لا تزال قيد التشغيل.'
-    });
-  }
-
-  const displayName = cleanName(req.body?.displayName);
-  const discordId = String(req.body?.discordId || '').trim();
-
-  if (displayName.length < 2) {
-    return res.status(400).json({
-      error: 'اكتب اسماً صحيحاً (حرفان على الأقل).'
-    });
-  }
-
-  if (!validDiscordId(discordId)) {
-    return res.status(400).json({
-      error: 'Discord ID غير صحيح.'
-    });
-  }
-
-  let db;
-
-  try {
-    db = await pool.connect();
-
-    await db.query('BEGIN');
-
-    const result = await db.query(`
-      INSERT INTO members (
-        discord_id,
-        display_name,
-        points,
-        attendance_count
-      )
-      VALUES ($1, $2, 1, 1)
-
-      ON CONFLICT (discord_id)
-      DO UPDATE SET
-        display_name = EXCLUDED.display_name,
-        points = members.points + 1,
-        attendance_count = members.attendance_count + 1,
-        updated_at = NOW()
-
-      RETURNING
-        discord_id,
-        display_name,
-        points,
-        attendance_count
-    `, [discordId, displayName]);
-
-    await db.query(`
-      INSERT INTO attendance_events (
-        discord_id,
-        display_name,
-        points_added
-      )
-      VALUES ($1, $2, 1)
-    `, [discordId, displayName]);
-
-    await db.query('COMMIT');
-
-    const member = result.rows[0];
-
-    // إشعار Discord اختياري عبر Webhook
-
-    if (process.env.DISCORD_WEBHOOK_URL) {
-      fetch(process.env.DISCORD_WEBHOOK_URL, {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json'
-        },
-        body: JSON.stringify({
-          content:
-            `تم تسجيل حضور **${member.display_name}**\n` +
-            `النقاط الحالية: **${member.points}**`
-        })
-      }).catch(error => {
-        console.error('Webhook error:', error.message);
-      });
-    }
-
-    return res.status(201).json({
-      message: 'تم تسجيل حضورك وإضافة نقطة.',
-      member
-    });
-
-  } catch (error) {
-    if (db) {
-      await db.query('ROLLBACK').catch(() => {});
-    }
-
-    console.error('Attendance error:', error);
-
-    return res.status(500).json({
-      error: 'تعذر تسجيل الحضور حالياً.'
-    });
-
-  } finally {
-    if (db) db.release();
-  }
+app.post('/api/attend', (_req, res) => {
+  return res.status(410).json({
+    error: 'التسجيل اليدوي متوقف. يتم تسجيل الحضور من لوحة التحضير فقط.'
+  });
 });
 
-
-// ==========================================
 // نظام التحضير والجلسات - لوحة إدارة محمية
 // ==========================================
 
